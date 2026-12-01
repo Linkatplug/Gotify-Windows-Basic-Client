@@ -1,0 +1,30 @@
+[package]
+name = "gotify-lite"
+version = "2.0.0"
+edition = "2024"
+description = "Client Gotify léger pour Windows (tray + notifications natives)"
+license = "MIT"
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"] }
+tray-icon = "0.27"
+native-tls = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.30", features = ["native-tls"] }
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip", "json"] }
+windows = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography",
+  "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
+  "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "UI_Notifications", "Data_Xml_Dom", "Foundation",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[build-dependencies]
+winresource = "0.1"
