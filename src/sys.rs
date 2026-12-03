@@ -379,6 +379,26 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     Some(days * 86400 + h * 3600 + mi * 60 + se - offset)
 }
 
+/// `AAAA-MM-JJ` → date courte dans l'ordre habituel de la langue.
+fn short_date(d: &str) -> String {
+    short_date_in(d, crate::i18n::current())
+}
+
+fn short_date_in(d: &str, lang: crate::i18n::Lang) -> String {
+    use crate::i18n::Lang;
+    let (y, m, day) = (&d[..4], &d[5..7], &d[8..10]);
+    match lang {
+        Lang::En => {
+            const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let name = m.parse::<usize>().ok().and_then(|i| MONTHS.get(i.wrapping_sub(1))).unwrap_or(&"?");
+            format!("{name} {}, {y}", day.trim_start_matches('0'))
+        }
+        Lang::De => format!("{day}.{m}.{y}"),
+        Lang::Nl => format!("{day}-{m}-{y}"),
+        Lang::Fr | Lang::Es => format!("{day}/{m}/{y}"),
+    }
+}
+
 pub fn relative_time(date: &str) -> String {
     let Some(t) = parse_rfc3339(date) else { return String::new() };
     let diff = now_unix() as i64 - t;
@@ -388,13 +408,21 @@ pub fn relative_time(date: &str) -> String {
         3600..=86399 => tf!("il y a {} h", diff / 3600),
         86400..=172799 => t!("hier").into(),
         _ if diff < 30 * 86400 => tf!("il y a {} j", diff / 86400),
-        _ => date.get(..10).map(|d| format!("{}/{}/{}", &d[8..10], &d[5..7], &d[..4])).unwrap_or_default(),
+        _ => date.get(..10).map(short_date).unwrap_or_default(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_dates() {
+        use crate::i18n::Lang;
+        assert_eq!(short_date_in("2026-03-02", Lang::En), "Mar 2, 2026");
+        assert_eq!(short_date_in("2026-03-12", Lang::Fr), "12/03/2026");
+        assert_eq!(short_date_in("2026-03-12", Lang::De), "12.03.2026");
+    }
 
     #[test]
     fn rfc3339() {
@@ -432,8 +460,14 @@ pub fn daemon_running() -> bool {
 
 /// Événement nommé que le service surveille pour s'arrêter proprement.
 pub fn quit_event() -> Option<HANDLE> {
-    use windows::Win32::System::Threading::CreateEventW;
-    unsafe { CreateEventW(None, true, false, &HSTRING::from(QUIT_EVENT)).ok() }
+    use windows::Win32::System::Threading::{CreateEventW, ResetEvent};
+    unsafe {
+        let h = CreateEventW(None, true, false, &HSTRING::from(QUIT_EVENT)).ok()?;
+        // L'évènement peut rester signalé si un autre processus garde un handle ouvert
+        // après un arrêt : le nouveau service (seule instance) le réarme.
+        let _ = ResetEvent(h);
+        Some(h)
+    }
 }
 
 pub fn quit_requested(ev: HANDLE) -> bool {

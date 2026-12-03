@@ -9,6 +9,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Connector, WebSocket};
 
 use crate::config::Config;
+use crate::i18n::Text;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Message {
@@ -225,53 +226,54 @@ pub type Stream = WebSocket<MaybeTlsStream<TcpStream>>;
 
 /// Ouvre le flux temps réel. Retourne aussi un clone du socket TCP pour pouvoir
 /// interrompre la lecture bloquante depuis un autre thread (shutdown).
-pub fn connect_stream(cfg: &Config, read_timeout: Duration) -> Result<(Stream, TcpStream)> {
+pub fn connect_stream(cfg: &Config, read_timeout: Duration) -> std::result::Result<(Stream, TcpStream), Text> {
+    let raw = |e: &dyn std::fmt::Display| Text::Raw(e.to_string());
     let base = normalize_url(&cfg.server_url);
     let ws_url = if let Some(rest) = base.strip_prefix("https://") {
         format!("wss://{rest}/stream")
     } else if let Some(rest) = base.strip_prefix("http://") {
         format!("ws://{rest}/stream")
     } else {
-        return Err(t!("L'URL doit commencer par http:// ou https://").into());
+        return Err(tr!("L'URL doit commencer par http:// ou https://"));
     };
-    let mut req = ws_url.as_str().into_client_request().map_err(|e| e.to_string())?;
-    let token = tungstenite::http::HeaderValue::from_str(cfg.token.trim()).map_err(|_| t!("Token invalide").to_string())?;
+    let mut req = ws_url.as_str().into_client_request().map_err(|e| raw(&e))?;
+    let token = tungstenite::http::HeaderValue::from_str(cfg.token.trim()).map_err(|_| tr!("Token invalide"))?;
     req.headers_mut().insert("X-Gotify-Key", token);
 
     let uri = req.uri().clone();
-    let host = uri.host().ok_or_else(|| t!("URL sans hôte").to_string())?.trim_start_matches('[').trim_end_matches(']').to_string();
+    let host = uri.host().ok_or_else(|| tr!("URL sans hôte"))?.trim_start_matches('[').trim_end_matches(']').to_string();
     let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
-    let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| format!("DNS : {e}"))?.collect();
-    let mut last_err = t!("aucune adresse").to_string();
+    let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| tr!("DNS : {}", e.to_string()))?.collect();
+    let mut last_err = tr!("aucune adresse");
     let tcp = addrs
         .iter()
         .find_map(|a| match TcpStream::connect_timeout(a, Duration::from_secs(10)) {
             Ok(s) => Some(s),
             Err(e) => {
-                last_err = e.to_string();
+                last_err = raw(&e);
                 None
             }
         })
-        .ok_or_else(|| tf!("Connexion impossible à {}:{} : {}", host, port, last_err))?;
+        .ok_or_else(|| tr!("Connexion impossible à {}:{} : {}", &host, port, last_err))?;
     tcp.set_nodelay(true).ok();
     tcp.set_read_timeout(Some(Duration::from_secs(15))).ok(); // handshake
-    let handle = tcp.try_clone().map_err(|e| e.to_string())?;
+    let handle = tcp.try_clone().map_err(|e| raw(&e))?;
 
     let connector = if uri.scheme_str() == Some("wss") {
         let tls = native_tls::TlsConnector::builder()
             .danger_accept_invalid_certs(cfg.accept_invalid_certs)
             .danger_accept_invalid_hostnames(cfg.accept_invalid_certs)
             .build()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| raw(&e))?;
         Connector::NativeTls(tls)
     } else {
         Connector::Plain
     };
     let (mut ws, _resp) = tungstenite::client_tls_with_config(req, tcp, None, Some(connector)).map_err(|e| match e {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if r.status() == 401 => {
-            t!("Token refusé (401) : utilisez un token *client*").to_string()
+            tr!("Token refusé (401) : utilisez un token *client*")
         }
-        other => other.to_string(),
+        other => raw(&other),
     })?;
     // Sous Windows, SO_RCVTIMEO n'est pas partagé entre handles dupliqués : on règle le socket réellement lu.
     match ws.get_mut() {

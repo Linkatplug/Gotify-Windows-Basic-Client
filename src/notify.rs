@@ -59,11 +59,11 @@ impl Notifier {
         let setting = self.inner.as_ref()?.Setting().ok()?;
         match setting {
             S::Enabled => None,
-            S::DisabledForUser => Some("Les notifications Windows sont désactivées pour votre session"),
-            S::DisabledForApplication => Some("Les notifications de Gotify Lite sont désactivées dans Windows"),
-            S::DisabledByGroupPolicy => Some("Les notifications sont désactivées par une stratégie de groupe"),
-            S::DisabledByManifest => Some("Notifications refusées par Windows"),
-            _ => Some("Notifications bloquées par Windows"),
+            S::DisabledForUser => Some(k!("Les notifications Windows sont désactivées pour votre session")),
+            S::DisabledForApplication => Some(k!("Les notifications de Gotify Lite sont désactivées dans Windows")),
+            S::DisabledByGroupPolicy => Some(k!("Les notifications sont désactivées par une stratégie de groupe")),
+            S::DisabledByManifest => Some(k!("Notifications refusées par Windows")),
+            _ => Some(k!("Notifications bloquées par Windows")),
         }
     }
 

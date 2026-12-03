@@ -1,15 +1,18 @@
-## Gotify Lite 2.1.0 — now in 5 languages
+## Gotify Lite 2.1.1 — fixes
 
-### New
-- The app is translated into **English, French, Dutch, German and Spanish** (window, tray menu, notifications)
-- The language follows Windows by default and can be changed in *Settings → General → Language*
-- English documentation ([README](https://github.com/Linkatplug/Gotify-Windows-Basic-Client#readme)); French version in [README.fr.md](https://github.com/Linkatplug/Gotify-Windows-Basic-Client/blob/master/README.fr.md)
+### Fixed
+- Connection errors now follow a language change right away (they were kept in the previous language until the next reconnect)
+- The DNS error message is translated
+- Tray tooltip: the "notifications blocked by Windows" warning no longer hides the do-not-disturb countdown or the "notifications off" line
+- Dates of messages older than 30 days use the order of the chosen language (e.g. "Mar 12, 2026" in English)
+- Gotify Lite could quit right after being restarted if the stop signal of a previous instance was still pending
+- The last-read message id could be overwritten when the connection was established, which could skip the catch-up of missed messages
+- Translation tests now also cover the tray menu and the Windows blocking messages
 
 ### Install
 Download `gotify-lite.exe` below and run it. To update, quit Gotify Lite from the tray icon and replace the executable: your settings are kept.
 The executable isn't code-signed: SmartScreen may ask you to click *More info → Run anyway*.
-You need a Gotify **client** token (Clients → Create client).
 
 ---
 
-**Nouveautés (FR)** : l'application est traduite en anglais, français, néerlandais, allemand et espagnol ; la langue suit Windows et se change dans *Paramètres → Général → Langue*. Pour mettre à jour, quittez Gotify Lite et remplacez l'exécutable : vos réglages sont conservés.
+**Corrections (FR)** : erreurs de connexion traduites dès le changement de langue, message DNS traduit, infobulle qui n'efface plus le silence, dates selon la langue, redémarrage du service fiabilisé, rattrapage des messages manqués fiabilisé.

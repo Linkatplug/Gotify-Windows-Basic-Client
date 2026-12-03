@@ -90,6 +90,68 @@ pub fn tf(key: &str, args: &[&dyn Display]) -> String {
     out
 }
 
+/// Texte traduit au moment de l'affichage (et non à sa création) : un message d'erreur
+/// conservé suit ainsi un changement de langue.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Text {
+    Raw(String),
+    Key(&'static str, Vec<Text>),
+}
+
+impl std::fmt::Display for Text {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Text::Raw(s) => f.write_str(s),
+            Text::Key(k, args) if args.is_empty() => f.write_str(t(k)),
+            Text::Key(k, args) => {
+                let args: Vec<&dyn Display> = args.iter().map(|a| a as &dyn Display).collect();
+                f.write_str(&tf(k, &args))
+            }
+        }
+    }
+}
+
+/// Argument de `tr!` : un `Text` reste traduisible, le reste est figé tel quel.
+pub trait ToText {
+    fn to_text(self) -> Text;
+}
+
+impl ToText for Text {
+    fn to_text(self) -> Text {
+        self
+    }
+}
+
+macro_rules! raw_to_text {
+    ($($t:ty),*) => {$(
+        impl ToText for $t {
+            fn to_text(self) -> Text {
+                Text::Raw(self.to_string())
+            }
+        }
+    )*};
+}
+raw_to_text!(String, &String, &str, u16, u32, u64, i64, usize);
+
+/// Comme `t!`/`tf!`, mais la traduction est faite à l'affichage.
+#[macro_export]
+macro_rules! tr {
+    ($k:literal) => {
+        $crate::i18n::Text::Key($k, Vec::new())
+    };
+    ($k:literal, $($a:expr),+ $(,)?) => {
+        $crate::i18n::Text::Key($k, vec![$($crate::i18n::ToText::to_text($a)),+])
+    };
+}
+
+/// Marque une clé traduite plus tard avec `t(…)` (vérifiée par le test `every_key_translated`).
+#[macro_export]
+macro_rules! k {
+    ($k:literal) => {
+        $k
+    };
+}
+
 #[macro_export]
 macro_rules! t {
     ($k:literal) => {
@@ -310,6 +372,7 @@ static TABLE: &[[&str; 5]] = &[
     ["il y a {} min", "{} min ago", "{} min geleden", "vor {} Min.", "hace {} min"],
     ["il y a {} h", "{} h ago", "{} u geleden", "vor {} Std.", "hace {} h"],
     ["hier", "yesterday", "gisteren", "gestern", "ayer"],
+    ["DNS : {}", "DNS: {}", "DNS: {}", "DNS: {}", "DNS: {}"],
     ["il y a {} j", "{} d ago", "{} d geleden", "vor {} T.", "hace {} d"],
 ];
 
@@ -328,7 +391,7 @@ mod tests {
                 continue;
             }
             let src = std::fs::read_to_string(path).unwrap();
-            for mac in ["t!(\"", "tf!(\""] {
+            for mac in ["t!(\"", "tf!(\"", "tr!(\"", "k!(\""] {
                 for (i, _) in src.match_indices(mac) {
                     // Ignore `format!(`, `print!(`… : le macro doit commencer un identifiant.
                     if src[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
@@ -372,10 +435,25 @@ mod tests {
         assert_eq!(index().len(), TABLE.len());
     }
 
+    /// Les tests qui changent la langue globale ne doivent pas s'exécuter en même temps.
+    static LANG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn format() {
+        let _g = LANG_LOCK.lock().unwrap();
         CURRENT.store(Lang::En as u8, Ordering::Relaxed);
         assert_eq!(tf("Connexion impossible à {}:{} : {}", &[&"h", &443, &"x"]), "Cannot connect to h:443: x");
         assert_eq!(t("texte inconnu"), "texte inconnu");
+    }
+
+    #[test]
+    fn text_follows_language() {
+        let _g = LANG_LOCK.lock().unwrap();
+        let e = tr!("Connexion impossible à {}:{} : {}", "h", 443u16, tr!("aucune adresse"));
+        CURRENT.store(Lang::En as u8, Ordering::Relaxed);
+        assert_eq!(e.to_string(), "Cannot connect to h:443: no address");
+        CURRENT.store(Lang::De as u8, Ordering::Relaxed);
+        assert_eq!(e.to_string(), "Keine Verbindung zu h:443: keine Adresse");
+        CURRENT.store(Lang::En as u8, Ordering::Relaxed);
     }
 }
