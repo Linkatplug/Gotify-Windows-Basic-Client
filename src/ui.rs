@@ -516,9 +516,15 @@ impl Gui {
                         });
                     }
                 });
-                if ui.button("Paramètres de notification Windows…").on_hover_text("Style des bannières, écran de verrouillage, Ne pas déranger…").clicked() {
-                    sys::open_url("ms-settings:notifications");
-                }
+                ui.horizontal(|ui| {
+                    if ui.button("🔔 Envoyer une notification de test").clicked() {
+                        send_test_toast(self.cfg.sound);
+                    }
+                    if ui.button("Paramètres de notification Windows…").on_hover_text("Style des bannières, écran de verrouillage, Ne pas déranger…").clicked() {
+                        sys::open_url("ms-settings:notifications");
+                    }
+                });
+                ui.weak("Gotify Lite n'apparaît dans les paramètres Windows qu'après sa première notification.");
 
                 section(ui, "Silence");
                 ui.horizontal_wrapped(|ui| {
@@ -643,4 +649,19 @@ impl eframe::App for Gui {
             Tab::Settings => self.settings_tab(ui),
         }
     }
+}
+
+fn send_test_toast(sound: bool) {
+    let icon = sys::local_dir().join("icon.png");
+    sys::register_app(&icon);
+    crate::notify::Notifier::new().show(&crate::notify::Toast {
+        title: "Notification de test",
+        body: "Gotify Lite fonctionne : les messages de votre serveur s'afficheront ainsi.",
+        app_name: sys::APP_NAME,
+        icon: icon.exists().then_some(icon.as_path()),
+        launch: "gotify-lite:open",
+        tag: "test",
+        group: "test",
+        delivery: crate::config::Delivery { popup: true, sound, sticky: false },
+    });
 }

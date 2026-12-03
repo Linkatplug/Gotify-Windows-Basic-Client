@@ -379,3 +379,4 @@ mod clip_tests {
         println!("CLIP=[{}]", super::clipboard_text().unwrap_or_default());
     }
 }
+
