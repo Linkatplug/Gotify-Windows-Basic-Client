@@ -36,6 +36,12 @@ impl Message {
         let l = url.to_ascii_lowercase();
         (l.starts_with("https://") || l.starts_with("http://")).then(|| url.to_string())
     }
+    /// Grande image jointe (`client::notification.bigImageUrl`), uniquement http(s).
+    pub fn big_image_url(&self) -> Option<String> {
+        let url = self.extras.as_ref()?.pointer("/client::notification/bigImageUrl")?.as_str()?;
+        let l = url.to_ascii_lowercase();
+        (l.starts_with("https://") || l.starts_with("http://")).then(|| url.to_string())
+    }
     pub fn is_markdown(&self) -> bool {
         self.extras
             .as_ref()
@@ -153,6 +159,36 @@ impl Client {
     }
     pub fn delete_all(&self) -> Result<()> {
         self.delete("/message")
+    }
+
+    /// Chemin local de l'image d'une appli, téléchargée et mise en cache si besoin.
+    pub fn app_icon(&self, app: &App) -> Option<std::path::PathBuf> {
+        if app.image.is_empty() {
+            return None;
+        }
+        let dir = crate::sys::local_dir().join("icons");
+        let _ = std::fs::create_dir_all(&dir);
+        // Nom dérivé du chemin serveur : change quand l'image change.
+        let h = app.image.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+        let p = dir.join(format!("{}-{h:016x}.png", app.id));
+        if !p.exists() {
+            let bytes = self.download(&app.image).ok()?;
+            std::fs::write(&p, bytes).ok()?;
+        }
+        Some(p)
+    }
+
+    /// Télécharge une URL externe (image jointe) sans envoyer le token.
+    pub fn fetch_external(&self, url: &str) -> Result<Vec<u8>> {
+        self.agent
+            .get(url)
+            .call()
+            .map_err(describe)?
+            .body_mut()
+            .with_config()
+            .limit(8 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|e| e.to_string())
     }
 
     pub fn download(&self, path: &str) -> Result<Vec<u8>> {

@@ -7,7 +7,7 @@ use eframe::egui::{self, Color32, RichText};
 
 use crate::config::{Config, MUTE_FOREVER, State};
 use crate::gotify::{self, App, Client, Message};
-use crate::icon::{self, Look};
+use crate::icon;
 use crate::sys;
 
 const PAGE: u32 = 100;
@@ -17,17 +17,62 @@ pub fn run(settings: bool) {
         focus_existing();
         return;
     };
-    let rgba = icon::render(64, Look::Connected);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(sys::APP_NAME)
-            .with_inner_size([820.0, 600.0])
-            .with_min_inner_size([560.0, 420.0])
-            .with_icon(Arc::new(egui::IconData { rgba, width: 64, height: 64 })),
-        ..Default::default()
-    };
+    let rgba = icon::window_rgba();
+    let geom = WindowGeom::load();
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(sys::APP_NAME)
+        .with_inner_size(geom.map(|g| [g.w, g.h]).unwrap_or([820.0, 600.0]))
+        .with_min_inner_size([560.0, 420.0])
+        .with_icon(Arc::new(egui::IconData { rgba, width: icon::WINDOW_SIZE, height: icon::WINDOW_SIZE }));
+    if let Some(g) = geom {
+        if g.on_screen() {
+            viewport = viewport.with_position([g.x, g.y]);
+        }
+        viewport = viewport.with_maximized(g.maximized);
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
     if let Err(e) = eframe::run_native(sys::APP_NAME, options, Box::new(move |cc| Ok(Box::new(Gui::new(&cc.egui_ctx, settings))))) {
         sys::log(&format!("ui: {e}"));
+    }
+}
+
+/// Taille/position de la fenêtre, mémorisées entre deux ouvertures (window.json).
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct WindowGeom {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    maximized: bool,
+    ppp: f32,
+}
+
+impl WindowGeom {
+    fn path() -> std::path::PathBuf {
+        sys::local_dir().join("window.json")
+    }
+    fn load() -> Option<Self> {
+        let g: Self = serde_json::from_str(&std::fs::read_to_string(Self::path()).ok()?).ok()?;
+        (g.w >= 200.0 && g.h >= 150.0).then_some(g)
+    }
+    fn save(&self) {
+        if let Ok(j) = serde_json::to_string(self) {
+            let _ = sys::write_atomic(&Self::path(), j.as_bytes());
+        }
+    }
+    /// Évite de rouvrir la fenêtre hors écran (écran débranché…).
+    fn on_screen(&self) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let (vx, vy, vw, vh) = unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN) as f32,
+                GetSystemMetrics(SM_YVIRTUALSCREEN) as f32,
+                GetSystemMetrics(SM_CXVIRTUALSCREEN) as f32,
+                GetSystemMetrics(SM_CYVIRTUALSCREEN) as f32,
+            )
+        };
+        let (x, y) = (self.x * self.ppp, self.y * self.ppp);
+        x + 80.0 > vx && y >= vy - 10.0 && x + 80.0 < vx + vw && y + 40.0 < vy + vh
     }
 }
 
@@ -54,6 +99,21 @@ enum Done {
     DeletedMany(Option<u64>),
     Test(Result<String, String>),
     Error(String),
+    Image(String, Option<egui::ColorImage>),
+    Folder(Option<std::path::PathBuf>),
+}
+
+enum Img {
+    Loading,
+    Ready(egui::TextureHandle),
+    Failed,
+}
+
+fn decode_image(bytes: &[u8], max: u32) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    let img = if img.width() > max || img.height() > max { img.thumbnail(max, max) } else { img };
+    let rgba = img.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw()))
 }
 
 struct Gui {
@@ -80,6 +140,15 @@ struct Gui {
     error: Option<String>,
     test: Option<Result<String, String>>,
     testing: bool,
+
+    images: std::collections::HashMap<String, Img>,
+    pending_dir: Option<std::path::PathBuf>,
+    logo: Option<egui::TextureHandle>,
+    geom: Option<WindowGeom>,
+    geom_saved: Option<WindowGeom>,
+    geom_changed: Instant,
+    picking: bool,
+    data_msg: Option<Result<String, String>>,
 
     tx: mpsc::Sender<Done>,
     rx: mpsc::Receiver<Done>,
@@ -112,6 +181,14 @@ impl Gui {
             error: None,
             test: None,
             testing: false,
+            images: Default::default(),
+            pending_dir: None,
+            logo: None,
+            geom: WindowGeom::load(),
+            geom_saved: WindowGeom::load(),
+            geom_changed: Instant::now(),
+            picking: false,
+            data_msg: None,
             tx,
             rx,
             ctx: ctx.clone(),
@@ -192,6 +269,18 @@ impl Gui {
                         self.reload(false);
                     }
                 }
+                Done::Folder(p) => {
+                    self.picking = false;
+                    self.pending_dir = p;
+                    self.data_msg = None;
+                }
+                Done::Image(key, img) => {
+                    let v = match img {
+                        Some(ci) => Img::Ready(self.ctx.load_texture(&key, ci, egui::TextureOptions::LINEAR)),
+                        None => Img::Failed,
+                    };
+                    self.images.insert(key, v);
+                }
                 Done::Error(e) => {
                     self.loading = false;
                     self.error = Some(e);
@@ -231,6 +320,39 @@ impl Gui {
         }
     }
 
+    /// Texture de l'icône d'une appli (chargée en arrière-plan au premier appel).
+    fn app_texture(&mut self, id: u64) -> Option<egui::TextureHandle> {
+        if !self.cfg.show_images {
+            return None;
+        }
+        let key = format!("app:{id}");
+        if !self.images.contains_key(&key) {
+            let app = self.apps.iter().find(|a| a.id == id)?.clone();
+            self.images.insert(key.clone(), Img::Loading);
+            self.job(move |c| {
+                let img = c.app_icon(&app).and_then(|p| std::fs::read(p).ok()).and_then(|b| decode_image(&b, 64));
+                Done::Image(key, img)
+            });
+            return None;
+        }
+        match self.images.get(&key) {
+            Some(Img::Ready(t)) => Some(t.clone()),
+            _ => None,
+        }
+    }
+
+    fn url_texture(&mut self, url: &str) -> Option<&Img> {
+        if !self.images.contains_key(url) {
+            self.images.insert(url.to_string(), Img::Loading);
+            let key = url.to_string();
+            self.job(move |c| {
+                let img = c.fetch_external(&key).ok().and_then(|b| decode_image(&b, 1024));
+                Done::Image(key, img)
+            });
+        }
+        self.images.get(url)
+    }
+
     fn app_name(&self, id: u64) -> &str {
         self.apps.iter().find(|a| a.id == id).map(|a| a.name.as_str()).unwrap_or("?")
     }
@@ -239,7 +361,12 @@ impl Gui {
 
     fn header(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.heading(RichText::new("🔔 Gotify Lite").strong());
+            let logo = self.logo.get_or_insert_with(|| {
+                let img = egui::ColorImage::from_rgba_unmultiplied([icon::WINDOW_SIZE as usize; 2], &icon::window_rgba());
+                ui.ctx().load_texture("logo", img, egui::TextureOptions::LINEAR)
+            });
+            ui.add(egui::Image::from_texture(&*logo).fit_to_exact_size(egui::vec2(26.0, 26.0)));
+            ui.heading(RichText::new("Gotify Lite").strong());
             ui.add_space(12.0);
             ui.selectable_value(&mut self.tab, Tab::Messages, "Messages");
             ui.selectable_value(&mut self.tab, Tab::Settings, "Paramètres");
@@ -298,7 +425,13 @@ impl Gui {
                     let n = self.messages.iter().filter(|m| m.appid == id).count();
                     let muted = self.cfg.muted_apps.contains(&id);
                     let label = format!("{}{}  ({n})", if muted { "🔕 " } else { "" }, name);
-                    let r = ui.selectable_label(self.filter == Some(id), label);
+                    let r = match self.app_texture(id) {
+                        Some(t) => ui.selectable_label(
+                            self.filter == Some(id),
+                            (egui::Image::from_texture(&t).fit_to_exact_size(egui::vec2(18.0, 18.0)).corner_radius(4), label),
+                        ),
+                        None => ui.selectable_label(self.filter == Some(id), label),
+                    };
                     if r.clicked() {
                         self.filter = Some(id);
                         self.confirm_delete = false;
@@ -399,6 +532,9 @@ impl Gui {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.colored_label(accent, "▍");
+                if let Some(t) = self.app_texture(m.appid) {
+                    ui.add(egui::Image::from_texture(&t).fit_to_exact_size(egui::vec2(22.0, 22.0)).corner_radius(5));
+                }
                 ui.label(RichText::new(self.app_name(m.appid).to_string()).strong());
                 ui.label(RichText::new(format!("P{p}")).small().color(accent)).on_hover_text("Priorité");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -418,6 +554,34 @@ impl Gui {
             }
             let body = if m.is_markdown() { gotify::strip_markdown(&m.message) } else { m.message.clone() };
             ui.add(egui::Label::new(body).selectable(true).wrap());
+            if self.cfg.show_images
+                && let Some(url) = m.big_image_url()
+            {
+                match self.url_texture(&url) {
+                    Some(Img::Ready(t)) => {
+                        let t = t.clone();
+                        ui.add_space(4.0);
+                        let r = ui.add(
+                            egui::Image::from_texture(&t)
+                                .max_width(ui.available_width().min(520.0))
+                                .max_height(360.0)
+                                .corner_radius(6)
+                                .sense(egui::Sense::click()),
+                        );
+                        if r.on_hover_text("Ouvrir l'image").clicked() {
+                            sys::open_url(&url);
+                        }
+                    }
+                    Some(Img::Loading) => {
+                        ui.spinner();
+                    }
+                    _ => {
+                        if ui.link("🖼 Image jointe (non chargée)").clicked() {
+                            sys::open_url(&url);
+                        }
+                    }
+                }
+            }
         });
         ui.add_space(4.0);
     }
@@ -561,20 +725,17 @@ impl Gui {
                     sys::set_autostart(self.autostart);
                     self.autostart = sys::autostart_enabled();
                 }
+                ui.checkbox(&mut self.cfg.show_images, "Afficher les images (icônes des applications, images jointes)");
                 ui.horizontal(|ui| {
                     ui.label("Thème");
                     ui.selectable_value(&mut self.cfg.theme, "system".to_string(), "Système");
                     ui.selectable_value(&mut self.cfg.theme, "light".to_string(), "☀ Clair");
                     ui.selectable_value(&mut self.cfg.theme, "dark".to_string(), "🌙 Sombre");
                 });
-                ui.horizontal(|ui| {
-                    if ui.button("Dossier des données").clicked() {
-                        sys::open_url(&sys::local_dir().display().to_string());
-                    }
-                    if self.daemon_running && ui.button("Arrêter le service de fond").clicked() {
-                        sys::stop_daemon();
-                    }
-                });
+                if self.daemon_running && ui.button("Arrêter le service de fond").clicked() {
+                    sys::stop_daemon();
+                }
+                self.data_section(ui);
                 ui.add_space(8.0);
                 ui.weak(format!("Gotify Lite {} · réglages enregistrés automatiquement", env!("CARGO_PKG_VERSION")));
             });
@@ -606,6 +767,64 @@ fn install_system_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+impl Gui {
+    fn data_section(&mut self, ui: &mut egui::Ui) {
+        section(ui, "Dossier des données");
+        let custom = sys::custom_data_dir();
+        let current = sys::local_dir();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Emplacement :");
+            ui.monospace(current.display().to_string());
+            if custom.is_none() {
+                ui.weak("(par défaut)");
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("📂 Ouvrir").clicked() {
+                sys::open_url(&current.display().to_string());
+            }
+            if ui.add_enabled(!self.picking, egui::Button::new("Changer…")).clicked() {
+                self.picking = true;
+                let (tx, ctx, start) = (self.tx.clone(), self.ctx.clone(), current.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(Done::Folder(sys::pick_folder(&start)));
+                    ctx.request_repaint();
+                });
+            }
+            if custom.is_some() && ui.button("Revenir à l'emplacement par défaut").clicked() {
+                self.data_msg = Some(sys::migrate_data(None).map(|p| format!("Données déplacées vers {}", p.display())));
+            }
+        });
+        if let Some(target) = self.pending_dir.clone() {
+            // Un sous-dossier dédié évite de mélanger nos fichiers avec d'autres.
+            let target = if target.file_name().is_some_and(|n| n.eq_ignore_ascii_case("GotifyLite")) { target } else { target.join("GotifyLite") };
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(format!("Déplacer les réglages, l'historique local et les icônes vers :\n{}", target.display()));
+                ui.horizontal(|ui| {
+                    if ui.button("Déplacer les données").clicked() {
+                        self.data_msg = Some(sys::migrate_data(Some(target.clone())).map(|p| format!("Données déplacées vers {}", p.display())));
+                        self.pending_dir = None;
+                        self.cfg_mtime = Config::mtime();
+                    }
+                    if ui.button("Annuler").clicked() {
+                        self.pending_dir = None;
+                    }
+                });
+            });
+        }
+        match &self.data_msg {
+            Some(Ok(m)) => {
+                ui.colored_label(Color32::from_rgb(40, 170, 90), format!("✔ {m}"));
+            }
+            Some(Err(e)) => {
+                ui.colored_label(Color32::from_rgb(220, 70, 70), format!("✖ {e}"));
+            }
+            None => {}
+        }
+        ui.weak("Le token reste chiffré pour votre session Windows : il n'est utilisable que par votre compte.");
+    }
+}
+
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(14.0);
     ui.label(RichText::new(title).strong().size(16.0));
@@ -621,8 +840,46 @@ fn time_edit(ui: &mut egui::Ui, minutes: &mut u16) {
     *minutes = h * 60 + m;
 }
 
+impl Gui {
+    fn track_window(&mut self, ctx: &egui::Context) {
+        let (info_rect, inner, maximized, minimized, ppp, closing) = ctx.input(|i| {
+            let v = i.viewport();
+            (v.outer_rect, v.inner_rect, v.maximized.unwrap_or(false), v.minimized.unwrap_or(false), v.native_pixels_per_point.unwrap_or(1.0), v.close_requested())
+        });
+        if !minimized
+            && let (Some(outer), Some(inner)) = (info_rect, inner)
+        {
+            let mut g = self.geom.unwrap_or(WindowGeom { x: outer.min.x, y: outer.min.y, w: inner.width(), h: inner.height(), maximized, ppp });
+            g.maximized = maximized;
+            if !maximized {
+                // On garde la taille « normale » pendant qu'elle est maximisée.
+                g = WindowGeom { x: outer.min.x, y: outer.min.y, w: inner.width(), h: inner.height(), maximized, ppp };
+            }
+            if Some(g) != self.geom {
+                self.geom = Some(g);
+                self.geom_changed = Instant::now();
+            }
+        }
+        let quiet = self.geom_changed.elapsed() > Duration::from_millis(800);
+        if self.geom != self.geom_saved && (quiet || closing) {
+            if let Some(g) = self.geom {
+                g.save();
+            }
+            self.geom_saved = self.geom;
+        }
+    }
+}
+
 impl eframe::App for Gui {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(g) = self.geom {
+            g.save();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.track_window(&ctx);
         self.poll();
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(6.0);

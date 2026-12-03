@@ -74,7 +74,7 @@ pub fn run() {
     sys::log("démarrage");
 
     let icon_path = sys::local_dir().join("icon.png");
-    let _ = std::fs::write(&icon_path, icon::png(64, &icon::render(64, Look::Connected)));
+    let _ = std::fs::write(&icon_path, icon::LOGO_PNG);
     sys::register_app(&icon_path);
 
     let cfg = Config::load();
@@ -119,7 +119,7 @@ enum Ev {
 }
 
 fn make_icon(look: Look) -> Icon {
-    Icon::from_rgba(icon::render(32, look), 32, 32).expect("icône")
+    Icon::from_rgba(icon::tray_rgba(look), icon::TRAY_SIZE, icon::TRAY_SIZE).expect("icône")
 }
 
 fn tray_loop(shared: Arc<Shared>) {
@@ -486,27 +486,11 @@ fn save_last_id(id: u64) {
 }
 
 fn load_apps(client: &Client) -> HashMap<u64, AppInfo> {
-    let dir = sys::local_dir().join("icons");
-    let _ = std::fs::create_dir_all(&dir);
     let list = client.applications().unwrap_or_else(|e| {
         sys::log(&format!("applications : {e}"));
         Vec::new()
     });
-    list.into_iter()
-        .map(|a| {
-            let icon = (!a.image.is_empty()).then(|| {
-                // Nom de fichier dérivé du chemin serveur : change quand l'image change.
-                let h = a.image.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
-                let p = dir.join(format!("{}-{h:016x}.png", a.id));
-                if !p.exists()
-                    && let Ok(bytes) = client.download(&a.image) {
-                        let _ = std::fs::write(&p, bytes);
-                    }
-                p
-            });
-            (a.id, AppInfo { name: a.name, icon: icon.filter(|p| p.exists()) })
-        })
-        .collect()
+    list.into_iter().map(|a| (a.id, AppInfo { icon: client.app_icon(&a), name: a.name })).collect()
 }
 
 fn deliver(shared: &Shared, notifier: &Notifier, apps: &HashMap<u64, AppInfo>, m: &Message) {

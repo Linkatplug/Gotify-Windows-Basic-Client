@@ -42,6 +42,8 @@ pub struct Config {
     pub catch_up: bool,
     /// "system" | "light" | "dark"
     pub theme: String,
+    /// Afficher les images (icônes d'applis, images jointes) dans la fenêtre.
+    pub show_images: bool,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             silence_bypass_priority: 8,
             catch_up: true,
             theme: "system".into(),
+            show_images: true,
         }
     }
 }

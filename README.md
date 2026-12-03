@@ -30,7 +30,10 @@ Le service ne charge aucun moteur graphique.
   **heures calmes** quotidiennes, seuil de priorité qui passe malgré le silence.
 - **Par application** : couper les notifications d'une appli Gotify (clic droit dans la liste ou réglages).
 - **Historique** : recherche, filtre par appli, suppression d'un message, d'une appli ou de tout (sur le serveur).
+- **Images** : icônes des applications Gotify et images jointes (`client::notification.bigImageUrl`) dans la fenêtre, désactivables.
 - **Démarrage avec Windows** (HKCU, sans droits admin), thème **Système / Clair / Sombre**.
+- **Fenêtre** : taille, position et état maximisé mémorisés.
+- **Dossier des données** modifiable depuis les réglages, avec migration automatique des fichiers existants.
 - **Sécurité** : token chiffré avec DPAPI (lié à votre session Windows), TLS natif Windows (SChannel,
   donc les autorités de certification installées dans Windows sont reconnues).
 - Détecte quand Windows bloque les notifications et le signale, avec un bouton vers le bon réglage.
@@ -43,7 +46,8 @@ Le service ne charge aucun moteur graphique.
 
 Clic gauche sur l'icône : fenêtre. Clic droit : silence, activer/désactiver, reconnecter, quitter.
 
-Données : `%APPDATA%\GotifyLite\config.json` (réglages), `%LOCALAPPDATA%\GotifyLite\` (état, icônes, journal).
+Données par défaut : `%APPDATA%\GotifyLite\config.json` (réglages) et `%LOCALAPPDATA%\GotifyLite\` (état, icônes,
+journal, fenêtre). Un dossier personnalisé (Paramètres → Dossier des données) regroupe tout au même endroit.
 
 ## Compiler
 
@@ -64,7 +68,8 @@ L'exécutable est `target\release\gotify-lite.exe`. `cargo test` lance les tests
 | `src/notify.rs` | Toasts WinRT |
 | `src/config.rs` | Réglages + règle de décision (`Config::decide`) |
 | `src/sys.rs` | Registre, DPAPI, instance unique, dates |
-| `src/icon.rs` | Icônes dessinées en code + encodeur PNG |
+| `src/icon.rs` | Icônes incluses dans le binaire |
+| `build.rs` | Génère les icônes (tray, fenêtre, .ico) depuis `assets/logo.jpg` |
 
 ## Licence
 

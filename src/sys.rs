@@ -21,17 +21,128 @@ pub const URL_SCHEME: &str = "gotify-lite";
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "GotifyLite";
 
-fn env_dir(var: &str) -> PathBuf {
-    let base = std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let p = base.join("GotifyLite");
+const APP_KEY: &str = r"Software\GotifyLite";
+const DATA_VALUE: &str = "DataDir";
+
+fn default_dir(var: &str) -> PathBuf {
+    std::env::var_os(var).map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("GotifyLite")
+}
+
+/// Dossier personnalisé choisi par l'utilisateur (tout y est regroupé), sinon `None`.
+pub fn custom_data_dir() -> Option<PathBuf> {
+    reg_get_str(APP_KEY, DATA_VALUE).filter(|s| !s.trim().is_empty()).map(PathBuf::from)
+}
+
+fn ensure(p: PathBuf) -> PathBuf {
     let _ = std::fs::create_dir_all(&p);
     p
 }
+/// Réglages (config.json).
 pub fn roaming_dir() -> PathBuf {
-    env_dir("APPDATA")
+    ensure(custom_data_dir().unwrap_or_else(|| default_dir("APPDATA")))
 }
+/// État, icônes, journal.
 pub fn local_dir() -> PathBuf {
-    env_dir("LOCALAPPDATA")
+    ensure(custom_data_dir().unwrap_or_else(|| default_dir("LOCALAPPDATA")))
+}
+
+/// Fichiers gérés par l'appli (chemins relatifs au dossier) : réglages puis données locales.
+const ROAMING_FILES: &[&str] = &["config.json"];
+const LOCAL_FILES: &[&str] = &["state.json", "window.json", "icon.png", "gotify-lite.log", "gotify-lite.log.old"];
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        if e.file_type()?.is_file() {
+            std::fs::copy(e.path(), to.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Déplace les données vers `target` (`None` = emplacements par défaut de Windows).
+/// Copie d'abord tout, bascule ensuite, et ne supprime les anciens fichiers qu'en cas de succès.
+pub fn migrate_data(target: Option<PathBuf>) -> Result<PathBuf, String> {
+    let (old_r, old_l) = (roaming_dir(), local_dir());
+    let (new_r, new_l) = match &target {
+        Some(t) => (t.clone(), t.clone()),
+        None => (default_dir("APPDATA"), default_dir("LOCALAPPDATA")),
+    };
+    let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y) || a == b;
+    if same(&old_r, &new_r) && same(&old_l, &new_l) {
+        return Err("C'est déjà le dossier utilisé.".into());
+    }
+    for d in [&new_r, &new_l] {
+        std::fs::create_dir_all(d).map_err(|e| format!("Impossible de créer {} : {e}", d.display()))?;
+        let probe = d.join(".gotify-lite-test");
+        std::fs::write(&probe, b"ok").map_err(|e| format!("Dossier non accessible en écriture : {e}"))?;
+        let _ = std::fs::remove_file(probe);
+    }
+    let copy = |from: &Path, to: &Path, names: &[&str]| -> Result<(), String> {
+        for n in names {
+            let src = from.join(n);
+            if src.exists() && !same(&src, &to.join(n)) {
+                std::fs::copy(&src, to.join(n)).map_err(|e| format!("Copie de {n} : {e}"))?;
+            }
+        }
+        Ok(())
+    };
+    copy(&old_r, &new_r, ROAMING_FILES)?;
+    copy(&old_l, &new_l, LOCAL_FILES)?;
+    if old_l.join("icons").is_dir() && !same(&old_l.join("icons"), &new_l.join("icons")) {
+        copy_dir(&old_l.join("icons"), &new_l.join("icons")).map_err(|e| format!("Copie des icônes : {e}"))?;
+    }
+
+    // Bascule.
+    match &target {
+        Some(t) => {
+            if !reg_set_str(APP_KEY, Some(DATA_VALUE), &t.display().to_string()) {
+                return Err("Impossible d'enregistrer le nouveau dossier dans le registre.".into());
+            }
+        }
+        None => reg_delete_value(APP_KEY, DATA_VALUE),
+    }
+    register_app(&local_dir().join("icon.png"));
+
+    // Nettoyage de l'ancien emplacement (uniquement nos fichiers).
+    for (dir, names, new) in [(&old_r, ROAMING_FILES, &new_r), (&old_l, LOCAL_FILES, &new_l)] {
+        if same(dir, new) {
+            continue;
+        }
+        for n in names {
+            let _ = std::fs::remove_file(dir.join(n));
+        }
+    }
+    if !same(&old_l, &new_l) {
+        let _ = std::fs::remove_dir_all(old_l.join("icons"));
+    }
+    for d in [&old_r, &old_l] {
+        let _ = std::fs::remove_dir(d); // seulement s'il est vide
+    }
+    Ok(new_l)
+}
+
+/// Sélecteur de dossier natif Windows (bloquant : à appeler hors du thread de l'interface).
+pub fn pick_folder(start: &Path) -> Option<PathBuf> {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dlg.GetOptions().ok()?;
+        dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dlg.SetTitle(w!("Choisir le dossier des données de Gotify Lite"));
+        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_os_str()), None) {
+            let _ = dlg.SetFolder(&item);
+        }
+        dlg.Show(None).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let p = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.map(PathBuf::from)
+    }
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
@@ -380,3 +491,49 @@ mod clip_tests {
     }
 }
 
+
+#[cfg(test)]
+mod migrate_tests {
+    use super::*;
+
+    /// Modifie HKCU\Software\GotifyLite le temps du test : arrêter Gotify Lite avant.
+    /// `cargo test migrate -- --ignored --test-threads=1`
+    #[test]
+    #[ignore]
+    fn migrate_roundtrip() {
+        let base = std::env::temp_dir().join(format!("gl-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        unsafe {
+            std::env::set_var("APPDATA", base.join("roaming"));
+            std::env::set_var("LOCALAPPDATA", base.join("local"));
+        }
+        let before = custom_data_dir();
+        assert!(before.is_none(), "un dossier personnalisé est déjà configuré : test annulé");
+        std::fs::write(roaming_dir().join("config.json"), "{}").unwrap();
+        std::fs::write(local_dir().join("state.json"), "{}").unwrap();
+        std::fs::write(local_dir().join("window.json"), "{}").unwrap();
+        std::fs::create_dir_all(local_dir().join("icons")).unwrap();
+        std::fs::write(local_dir().join("icons").join("1-a.png"), "x").unwrap();
+        std::fs::write(local_dir().join("autre-fichier.txt"), "à garder").unwrap();
+
+        let target = base.join("D").join("GotifyLite");
+        let r = migrate_data(Some(target.clone()));
+        assert_eq!(r.as_deref().ok(), Some(target.as_path()), "{r:?}");
+        assert_eq!(custom_data_dir().as_deref(), Some(target.as_path()));
+        for f in ["config.json", "state.json", "window.json", "icons/1-a.png"] {
+            assert!(target.join(f).exists(), "{f} manquant");
+        }
+        assert!(!base.join("roaming/GotifyLite/config.json").exists(), "ancien config non supprimé");
+        assert!(!base.join("local/GotifyLite/icons").exists(), "anciennes icônes non supprimées");
+        assert!(base.join("local/GotifyLite/autre-fichier.txt").exists(), "fichier étranger supprimé !");
+        assert!(migrate_data(Some(target.clone())).is_err(), "même dossier accepté");
+
+        let back = migrate_data(None).unwrap();
+        assert!(custom_data_dir().is_none());
+        assert_eq!(back, base.join("local").join("GotifyLite"));
+        assert!(base.join("roaming/GotifyLite/config.json").exists());
+        assert!(base.join("local/GotifyLite/icons/1-a.png").exists());
+        assert!(!target.join("config.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
