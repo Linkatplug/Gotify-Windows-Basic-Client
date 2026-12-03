@@ -5,6 +5,8 @@
 //! `--ui` : fenêtre messages/réglages (processus séparé, fermé après usage).
 
 mod config;
+#[macro_use]
+mod i18n;
 mod daemon;
 mod gotify;
 mod icon;

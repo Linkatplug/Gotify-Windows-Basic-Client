@@ -44,6 +44,8 @@ pub struct Config {
     pub theme: String,
     /// Afficher les images (icônes d'applis, images jointes) dans la fenêtre.
     pub show_images: bool,
+    /// "auto" (langue de Windows) ou code : en, fr, nl, de, es.
+    pub language: String,
 }
 
 impl Default for Config {
@@ -67,6 +69,7 @@ impl Default for Config {
             catch_up: true,
             theme: "system".into(),
             show_images: true,
+            language: "auto".into(),
         }
     }
 }

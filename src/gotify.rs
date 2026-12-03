@@ -123,7 +123,7 @@ impl Client {
             .map_err(describe)?
             .body_mut()
             .read_json::<T>()
-            .map_err(|e| format!("Réponse invalide : {e}"))
+            .map_err(|e| tf!("Réponse invalide : {}", e))
     }
 
     fn delete(&self, path: &str) -> Result<()> {
@@ -207,13 +207,13 @@ impl Client {
 
 fn describe(e: ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) => "Token refusé (401/403) : vérifiez qu'il s'agit d'un token *client*".into(),
-        ureq::Error::StatusCode(404) => "Introuvable (404) : vérifiez l'URL du serveur".into(),
-        ureq::Error::StatusCode(c) => format!("Erreur HTTP {c}"),
+        ureq::Error::StatusCode(401) | ureq::Error::StatusCode(403) => t!("Token refusé (401/403) : vérifiez qu'il s'agit d'un token *client*").into(),
+        ureq::Error::StatusCode(404) => t!("Introuvable (404) : vérifiez l'URL du serveur").into(),
+        ureq::Error::StatusCode(c) => tf!("Erreur HTTP {}", c),
         other => {
             let s = other.to_string();
             if s.to_lowercase().contains("certificate") || s.contains("0x800B") {
-                format!("Certificat TLS refusé : {s}")
+                tf!("Certificat TLS refusé : {}", s)
             } else {
                 s
             }
@@ -232,17 +232,17 @@ pub fn connect_stream(cfg: &Config, read_timeout: Duration) -> Result<(Stream, T
     } else if let Some(rest) = base.strip_prefix("http://") {
         format!("ws://{rest}/stream")
     } else {
-        return Err("L'URL doit commencer par http:// ou https://".into());
+        return Err(t!("L'URL doit commencer par http:// ou https://").into());
     };
     let mut req = ws_url.as_str().into_client_request().map_err(|e| e.to_string())?;
-    let token = tungstenite::http::HeaderValue::from_str(cfg.token.trim()).map_err(|_| "Token invalide".to_string())?;
+    let token = tungstenite::http::HeaderValue::from_str(cfg.token.trim()).map_err(|_| t!("Token invalide").to_string())?;
     req.headers_mut().insert("X-Gotify-Key", token);
 
     let uri = req.uri().clone();
-    let host = uri.host().ok_or("URL sans hôte")?.trim_start_matches('[').trim_end_matches(']').to_string();
+    let host = uri.host().ok_or_else(|| t!("URL sans hôte").to_string())?.trim_start_matches('[').trim_end_matches(']').to_string();
     let port = uri.port_u16().unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
     let addrs: Vec<_> = (host.as_str(), port).to_socket_addrs().map_err(|e| format!("DNS : {e}"))?.collect();
-    let mut last_err = String::from("aucune adresse");
+    let mut last_err = t!("aucune adresse").to_string();
     let tcp = addrs
         .iter()
         .find_map(|a| match TcpStream::connect_timeout(a, Duration::from_secs(10)) {
@@ -252,7 +252,7 @@ pub fn connect_stream(cfg: &Config, read_timeout: Duration) -> Result<(Stream, T
                 None
             }
         })
-        .ok_or_else(|| format!("Connexion impossible à {host}:{port} : {last_err}"))?;
+        .ok_or_else(|| tf!("Connexion impossible à {}:{} : {}", host, port, last_err))?;
     tcp.set_nodelay(true).ok();
     tcp.set_read_timeout(Some(Duration::from_secs(15))).ok(); // handshake
     let handle = tcp.try_clone().map_err(|e| e.to_string())?;
@@ -269,7 +269,7 @@ pub fn connect_stream(cfg: &Config, read_timeout: Duration) -> Result<(Stream, T
     };
     let (mut ws, _resp) = tungstenite::client_tls_with_config(req, tcp, None, Some(connector)).map_err(|e| match e {
         tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if r.status() == 401 => {
-            "Token refusé (401) : utilisez un token *client*".to_string()
+            t!("Token refusé (401) : utilisez un token *client*").to_string()
         }
         other => other.to_string(),
     })?;

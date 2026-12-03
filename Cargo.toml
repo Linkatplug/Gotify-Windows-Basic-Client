@@ -1,6 +1,6 @@
 [package]
 name = "gotify-lite"
-version = "2.0.0"
+version = "2.1.0"
 edition = "2024"
 description = "Client Gotify léger pour Windows (tray + notifications natives)"
 license = "MIT"
@@ -17,7 +17,7 @@ ureq = { version = "3", default-features = false, features = ["native-tls", "gzi
 windows = { version = "0.61", features = [
   "Win32_Foundation", "Win32_System_Registry", "Win32_Security_Cryptography",
   "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell",
-  "Win32_System_LibraryLoader", "Win32_System_Com", "Win32_UI_Shell_Common", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "UI_Notifications", "Data_Xml_Dom", "Foundation",
+  "Win32_System_LibraryLoader", "Win32_Globalization", "Win32_System_Com", "Win32_UI_Shell_Common", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_SystemInformation", "UI_Notifications", "Data_Xml_Dom", "Foundation",
 ] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico", "bmp"] }
 

@@ -77,8 +77,10 @@ impl Notifier {
         let audio = if d.sound { "" } else { r#"<audio silent="true"/>"# };
         let actions = if d.sticky {
             format!(
-                r#"<actions><action content="Ouvrir" activationType="protocol" arguments="{}"/><action content="Fermer" activationType="system" arguments="dismiss"/></actions>"#,
-                esc(t.launch)
+                r#"<actions><action content="{}" activationType="protocol" arguments="{}"/><action content="{}" activationType="system" arguments="dismiss"/></actions>"#,
+                esc(t!("Ouvrir")),
+                esc(t.launch),
+                esc(t!("Fermer"))
             )
         } else {
             String::new()

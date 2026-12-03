@@ -15,6 +15,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::config::{Config, MUTE_FOREVER, State};
+use crate::i18n::{self, Lang, t};
 use crate::gotify::{self, Client, Message};
 use crate::icon::{self, Look};
 use crate::notify::{Notifier, Toast};
@@ -78,6 +79,7 @@ pub fn run() {
     sys::register_app(&icon_path);
 
     let cfg = Config::load();
+    i18n::set(&cfg.language);
     let first_run = !cfg.is_configured();
     let shared = Arc::new(Shared {
         cfg: Mutex::new(cfg),
@@ -106,11 +108,30 @@ struct TrayUi {
     status_item: MenuItem,
     unmute: MenuItem,
     notif_toggle: CheckMenuItem,
+    texts: Vec<(MenuText, &'static str)>,
+    lang: Lang,
     look: Look,
     tooltip: String,
     notifier: Notifier,
     blocked: Option<&'static str>,
     ticks: u32,
+}
+
+/// Élément de menu dont le libellé suit la langue choisie.
+enum MenuText {
+    Item(MenuItem),
+    Check(CheckMenuItem),
+    Sub(Submenu),
+}
+
+impl MenuText {
+    fn set(&self, s: &str) {
+        match self {
+            MenuText::Item(i) => i.set_text(s),
+            MenuText::Check(i) => i.set_text(s),
+            MenuText::Sub(i) => i.set_text(s),
+        }
+    }
 }
 
 enum Ev {
@@ -141,26 +162,27 @@ fn tray_loop(shared: Arc<Shared>) {
     }));
 
     let menu = Menu::new();
-    let status_item = MenuItem::with_id("status", "Connexion…", false, None);
-    let open = MenuItem::with_id("open", "Ouvrir Gotify Lite", true, None);
-    let notif_toggle = CheckMenuItem::with_id("toggle", "Notifications activées", true, shared.cfg.lock().unwrap().notifications, None);
-    let mute = Submenu::with_id_and_items(
-        "mute",
-        "Silence",
-        true,
-        &[
-            &MenuItem::with_id("mute:30", "30 minutes", true, None),
-            &MenuItem::with_id("mute:60", "1 heure", true, None),
-            &MenuItem::with_id("mute:240", "4 heures", true, None),
-            &MenuItem::with_id("mute:morning", "Jusqu'à demain 8 h", true, None),
-            &MenuItem::with_id("mute:forever", "Jusqu'à réactivation", true, None),
-        ],
-    )
-    .expect("menu");
-    let unmute = MenuItem::with_id("unmute", "Réactiver le son et les bannières", false, None);
-    let settings = MenuItem::with_id("settings", "Paramètres…", true, None);
-    let reconnect = MenuItem::with_id("reconnect", "Reconnecter", true, None);
-    let quit = MenuItem::with_id("quit", "Quitter", true, None);
+    let item = |id: &str, key: &'static str, enabled: bool| MenuItem::with_id(id, t(key), enabled, None);
+    let status_item = MenuItem::with_id("status", t!("Connexion…"), false, None);
+    let open = item("open", "Ouvrir Gotify Lite", true);
+    let notif_toggle =
+        CheckMenuItem::with_id("toggle", t!("Notifications activées"), true, shared.cfg.lock().unwrap().notifications, None);
+    let mute_items = [
+        ("mute:30", "30 minutes"),
+        ("mute:60", "1 heure"),
+        ("mute:240", "4 heures"),
+        ("mute:morning", "Jusqu'à demain 8 h"),
+        ("mute:forever", "Jusqu'à réactivation"),
+    ]
+    .map(|(id, key)| (item(id, key, true), key));
+    let mute = Submenu::with_id("mute", t!("Silence"), true);
+    for (m, _) in &mute_items {
+        let _ = mute.append(m);
+    }
+    let unmute = item("unmute", "Réactiver le son et les bannières", false);
+    let settings = item("settings", "Paramètres…", true);
+    let reconnect = item("reconnect", "Reconnecter", true);
+    let quit = item("quit", "Quitter", true);
     let _ = menu.append_items(&[
         &status_item,
         &PredefinedMenuItem::separator(),
@@ -173,6 +195,16 @@ fn tray_loop(shared: Arc<Shared>) {
         &reconnect,
         &quit,
     ]);
+    let mut texts = vec![
+        (MenuText::Item(open), "Ouvrir Gotify Lite"),
+        (MenuText::Check(notif_toggle.clone()), "Notifications activées"),
+        (MenuText::Sub(mute), "Silence"),
+        (MenuText::Item(unmute.clone()), "Réactiver le son et les bannières"),
+        (MenuText::Item(settings), "Paramètres…"),
+        (MenuText::Item(reconnect), "Reconnecter"),
+        (MenuText::Item(quit), "Quitter"),
+    ];
+    texts.extend(mute_items.into_iter().map(|(m, k)| (MenuText::Item(m), k)));
 
     let tray = TrayIconBuilder::new()
         .with_icon(make_icon(Look::Disconnected))
@@ -183,7 +215,19 @@ fn tray_loop(shared: Arc<Shared>) {
         .expect("tray");
     let notifier = Notifier::new();
     let blocked = notifier.blocked_reason();
-    let mut ui = TrayUi { tray, status_item, unmute, notif_toggle, look: Look::Disconnected, tooltip: String::new(), notifier, blocked, ticks: 0 };
+    let mut ui = TrayUi {
+        tray,
+        status_item,
+        unmute,
+        notif_toggle,
+        texts,
+        lang: i18n::current(),
+        look: Look::Disconnected,
+        tooltip: String::new(),
+        notifier,
+        blocked,
+        ticks: 0,
+    };
 
     let quit_ev = sys::quit_event();
     unsafe { SetTimer(None, 0, 1000, None) };
@@ -234,6 +278,7 @@ fn tray_loop(shared: Arc<Shared>) {
             if m != cfg_mtime {
                 cfg_mtime = m;
                 let new = Config::load();
+                i18n::set(&new.language);
                 let mut cur = shared.cfg.lock().unwrap();
                 let reconnect = new.connection_key() != cur.connection_key();
                 *cur = new;
@@ -293,14 +338,14 @@ fn handle_menu(shared: &Shared, id: &str) {
 pub fn describe_mute(cfg: &Config) -> Option<String> {
     let now = sys::now_unix();
     if cfg.mute_until == MUTE_FOREVER {
-        return Some("Silence activé".into());
+        return Some(t!("Silence activé").into());
     }
     if cfg.mute_until > now {
         let mins = (cfg.mute_until - now).div_ceil(60);
-        return Some(if mins >= 60 { format!("Silence encore {} h {:02}", mins / 60, mins % 60) } else { format!("Silence encore {mins} min") });
+        return Some(if mins >= 60 { tf!("Silence encore {} h {}", mins / 60, format!("{:02}", mins % 60)) } else { tf!("Silence encore {} min", mins) });
     }
     if cfg.quiet_hours_active(sys::local_minutes()) {
-        return Some("Heures calmes".into());
+        return Some(t!("Heures calmes").into());
     }
     None
 }
@@ -311,10 +356,10 @@ fn refresh_tray(shared: &Shared, ui: &mut TrayUi, last_state: &mut State) {
     let mute = describe_mute(&cfg);
 
     let (status_text, connected) = match &status {
-        Status::Unconfigured => ("Non configuré — cliquez pour régler".to_string(), false),
-        Status::Connecting => ("Connexion…".to_string(), false),
-        Status::Connected(host) => (format!("Connecté à {host}"), true),
-        Status::Error(e) => (format!("Déconnecté : {e}"), false),
+        Status::Unconfigured => (t!("Non configuré — cliquez pour régler").to_string(), false),
+        Status::Connecting => (t!("Connexion…").to_string(), false),
+        Status::Connected(host) => (tf!("Connecté à {}", host), true),
+        Status::Error(e) => (tf!("Déconnecté : {}", e), false),
     };
     let look = if !connected {
         Look::Disconnected
@@ -327,9 +372,20 @@ fn refresh_tray(shared: &Shared, ui: &mut TrayUi, last_state: &mut State) {
         let _ = ui.tray.set_icon(Some(make_icon(look)));
         ui.look = look;
     }
+    if ui.lang != i18n::current() {
+        ui.lang = i18n::current();
+        for (item, key) in &ui.texts {
+            item.set(t(key));
+        }
+        ui.tooltip.clear(); // force la mise à jour du libellé d'état
+    }
     let mut tooltip = format!("{}\n{}", sys::APP_NAME, status_text);
-    if !cfg.notifications {
-        tooltip.push_str("\nNotifications désactivées");
+    if let Some(b) = ui.blocked {
+        tooltip.push_str("\n⚠ ");
+        tooltip.push_str(t(b));
+    } else if !cfg.notifications {
+        tooltip.push('\n');
+        tooltip.push_str(t!("Notifications désactivées"));
     } else if let Some(m) = &mute {
         tooltip.push('\n');
         tooltip.push_str(m);
@@ -397,7 +453,7 @@ fn worker(shared: Arc<Shared>) {
         if let Err(e) = &result {
             sys::log(&format!("flux : {e}"));
         }
-        shared.set_status(Status::Error(result.err().unwrap_or_else(|| "connexion fermée par le serveur".into())));
+        shared.set_status(Status::Error(result.err().unwrap_or_else(|| t!("connexion fermée par le serveur").into())));
         if started.elapsed() > Duration::from_secs(60) {
             backoff = 1;
         }
@@ -454,7 +510,7 @@ fn session(shared: &Shared, cfg: &Config, notifier: &Notifier) -> Result<(), Str
     loop {
         let msg = ws.read().map_err(|e| match e {
             tungstenite::Error::Io(io) if io.kind() == std::io::ErrorKind::TimedOut || io.kind() == std::io::ErrorKind::WouldBlock => {
-                "plus de nouvelles du serveur (timeout)".to_string()
+                t!("plus de nouvelles du serveur (timeout)").to_string()
             }
             other => other.to_string(),
         })?;
@@ -471,7 +527,7 @@ fn session(shared: &Shared, cfg: &Config, notifier: &Notifier) -> Result<(), Str
                 last_id = m.id;
                 save_last_id(last_id);
             }
-            tungstenite::Message::Close(_) => return Err("connexion fermée par le serveur".into()),
+            tungstenite::Message::Close(_) => return Err(t!("connexion fermée par le serveur").into()),
             _ => {}
         }
     }
@@ -528,7 +584,7 @@ fn summary(shared: &Shared, notifier: &Notifier, missed: &[&Message], more: bool
         .take(4)
         .map(|m| format!("• {}", m.title.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| m.message.chars().take(60).collect())))
         .collect();
-    let title = format!("{}{} messages reçus pendant votre absence", visible.len(), if more { "+" } else { "" });
+    let title = tf!("{} messages reçus pendant votre absence", format!("{}{}", visible.len(), if more { "+" } else { "" }));
     notifier.show(&Toast {
         title: &title,
         body: &lines.join("\n"),

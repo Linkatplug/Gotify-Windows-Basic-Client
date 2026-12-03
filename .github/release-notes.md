@@ -1,21 +1,15 @@
-## Gotify Lite 2.0.0 — réécriture complète
+## Gotify Lite 2.1.0 — now in 5 languages
 
-Nouveau client, écrit en Rust : **un seul `.exe` (~6 Mo), sans .NET ni installation**.
-Le service de fond consomme environ 7 Mo de mémoire ; la fenêtre n'est chargée que lorsqu'elle est ouverte.
+### New
+- The app is translated into **English, French, Dutch, German and Spanish** (window, tray menu, notifications)
+- The language follows Windows by default and can be changed in *Settings → General → Language*
+- English documentation ([README](https://github.com/Linkatplug/Gotify-Windows-Basic-Client#readme)); French version in [README.fr.md](https://github.com/Linkatplug/Gotify-Windows-Basic-Client/blob/master/README.fr.md)
 
-### Nouveautés
-- Notifications **natives** Windows (centre de notifications, Ne pas déranger, réglages par appli), avec l'icône de l'application Gotify
-- Seuils de priorité : ignorer / discret / bannière / persistante
-- **Silence** (30 min à indéfini), **heures calmes**, coupure par application, seuil qui passe malgré le silence
-- Reconnexion automatique (y compris après veille) et **rattrapage des messages manqués**
-- Historique : recherche, filtre par appli, suppression, icônes et images jointes
-- Démarrage avec Windows, thème Système / Clair / Sombre, taille de fenêtre mémorisée
-- Dossier des données modifiable avec migration
-- Token chiffré (DPAPI), TLS natif Windows
-- Nouveau logo
+### Install
+Download `gotify-lite.exe` below and run it. To update, quit Gotify Lite from the tray icon and replace the executable: your settings are kept.
+The executable isn't code-signed: SmartScreen may ask you to click *More info → Run anyway*.
+You need a Gotify **client** token (Clients → Create client).
 
-### Installation
-Téléchargez `gotify-lite.exe` ci-dessous et lancez-le. L'exécutable n'est pas signé : SmartScreen peut demander
-*Informations complémentaires → Exécuter quand même*. Il vous faut un token **client** Gotify (Clients → Créer un client).
+---
 
-Les réglages de la v1 ne sont pas repris : saisissez de nouveau l'URL et le token.
+**Nouveautés (FR)** : l'application est traduite en anglais, français, néerlandais, allemand et espagnol ; la langue suit Windows et se change dans *Paramètres → Général → Langue*. Pour mettre à jour, quittez Gotify Lite et remplacez l'exécutable : vos réglages sont conservés.

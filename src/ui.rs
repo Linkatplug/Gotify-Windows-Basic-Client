@@ -193,6 +193,7 @@ impl Gui {
             rx,
             ctx: ctx.clone(),
         };
+        crate::i18n::set(&g.cfg.language);
         g.apply_theme();
         install_system_fonts(ctx);
         let mut style = (*ctx.global_style()).clone();
@@ -300,6 +301,7 @@ impl Gui {
                     self.cfg = Config::load();
                     self.saved = self.cfg.clone();
                     self.apply_theme();
+                    crate::i18n::set(&self.cfg.language);
                 }
             }
         }
@@ -310,12 +312,15 @@ impl Gui {
             if self.cfg.theme != self.saved.theme {
                 self.apply_theme();
             }
+            if self.cfg.language != self.saved.language {
+                crate::i18n::set(&self.cfg.language);
+            }
             match self.cfg.save() {
                 Ok(()) => {
                     self.saved = self.cfg.clone();
                     self.cfg_mtime = Config::mtime();
                 }
-                Err(e) => self.error = Some(format!("Impossible d'enregistrer : {e}")),
+                Err(e) => self.error = Some(tf!("Impossible d'enregistrer : {}", e)),
             }
         }
     }
@@ -368,20 +373,20 @@ impl Gui {
             ui.add(egui::Image::from_texture(&*logo).fit_to_exact_size(egui::vec2(26.0, 26.0)));
             ui.heading(RichText::new("Gotify Lite").strong());
             ui.add_space(12.0);
-            ui.selectable_value(&mut self.tab, Tab::Messages, "Messages");
-            ui.selectable_value(&mut self.tab, Tab::Settings, "Paramètres");
+            ui.selectable_value(&mut self.tab, Tab::Messages, t!("Messages"));
+            ui.selectable_value(&mut self.tab, Tab::Settings, t!("Paramètres"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (dot, text) = if !self.daemon_running {
-                    (Color32::from_rgb(200, 60, 60), "Service arrêté".to_string())
+                    (Color32::from_rgb(200, 60, 60), t!("Service arrêté").to_string())
                 } else {
                     match self.state.status.as_str() {
-                        "connected" => (Color32::from_rgb(40, 170, 90), format!("Connecté · {}", self.state.detail)),
-                        "connecting" => (Color32::from_rgb(220, 160, 30), "Connexion…".into()),
-                        "unconfigured" => (Color32::GRAY, "Non configuré".into()),
-                        _ => (Color32::from_rgb(200, 60, 60), "Déconnecté".into()),
+                        "connected" => (Color32::from_rgb(40, 170, 90), tf!("Connecté · {}", self.state.detail)),
+                        "connecting" => (Color32::from_rgb(220, 160, 30), t!("Connexion…").into()),
+                        "unconfigured" => (Color32::GRAY, t!("Non configuré").into()),
+                        _ => (Color32::from_rgb(200, 60, 60), t!("Déconnecté").into()),
                     }
                 };
-                if !self.daemon_running && ui.button("Démarrer").clicked() {
+                if !self.daemon_running && ui.button(t!("Démarrer")).clicked() {
                     sys::spawn_daemon();
                 }
                 let r = ui.label(text);
@@ -403,8 +408,8 @@ impl Gui {
         if !self.cfg.is_configured() {
             ui.add_space(40.0);
             ui.vertical_centered(|ui| {
-                ui.label("Aucun serveur configuré.");
-                if ui.button("Configurer le serveur").clicked() {
+                ui.label(t!("Aucun serveur configuré."));
+                if ui.button(t!("Configurer le serveur")).clicked() {
                     self.tab = Tab::Settings;
                 }
             });
@@ -414,7 +419,7 @@ impl Gui {
         egui::Panel::left("apps").resizable(false).exact_size(180.0).show(ui, |ui| {
             ui.add_space(6.0);
             let total = self.messages.len();
-            if ui.selectable_label(self.filter.is_none(), format!("Toutes  ({total})")).clicked() {
+            if ui.selectable_label(self.filter.is_none(), tf!("Toutes  ({})", total)).clicked() {
                 self.filter = None;
                 self.confirm_delete = false;
             }
@@ -437,7 +442,7 @@ impl Gui {
                         self.confirm_delete = false;
                     }
                     r.context_menu(|ui| {
-                        let txt = if muted { "Réactiver les notifications" } else { "Couper les notifications" };
+                        let txt = if muted { t!("Réactiver les notifications") } else { t!("Couper les notifications") };
                         if ui.button(txt).clicked() {
                             if muted {
                                 self.cfg.muted_apps.retain(|a| *a != id);
@@ -453,8 +458,8 @@ impl Gui {
 
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔍 Rechercher…").desired_width(220.0));
-                if ui.add_enabled(!self.loading, egui::Button::new("⟳ Actualiser")).clicked() {
+                ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(t!("🔍 Rechercher…")).desired_width(220.0));
+                if ui.add_enabled(!self.loading, egui::Button::new(t!("⟳ Actualiser"))).clicked() {
                     self.reload(false);
                 }
                 if self.loading {
@@ -462,14 +467,14 @@ impl Gui {
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let what = match self.filter {
-                        Some(a) => format!("les messages de {}", self.app_name(a)),
-                        None => "tous les messages".into(),
+                        Some(a) => tf!("les messages de {}", self.app_name(a)),
+                        None => t!("tous les messages").into(),
                     };
                     if self.confirm_delete {
-                        if ui.button("Annuler").clicked() {
+                        if ui.button(t!("Annuler")).clicked() {
                             self.confirm_delete = false;
                         }
-                        if ui.button(RichText::new("Supprimer").color(Color32::from_rgb(220, 70, 70))).clicked() {
+                        if ui.button(RichText::new(t!("Supprimer")).color(Color32::from_rgb(220, 70, 70))).clicked() {
                             self.confirm_delete = false;
                             let app = self.filter;
                             self.job(move |c| match app {
@@ -477,8 +482,8 @@ impl Gui {
                                 None => c.delete_all().map(|_| Done::DeletedMany(None)).unwrap_or_else(Done::Error),
                             });
                         }
-                        ui.label(format!("Supprimer {what} du serveur ?"));
-                    } else if ui.button("🗑 Tout supprimer").on_hover_text(format!("Supprime {what} du serveur")).clicked() {
+                        ui.label(tf!("Supprimer {} du serveur ?", what));
+                    } else if ui.button(t!("🗑 Tout supprimer")).on_hover_text(tf!("Supprime {} du serveur", what)).clicked() {
                         self.confirm_delete = true;
                     }
                 });
@@ -504,14 +509,14 @@ impl Gui {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if list.is_empty() && !self.loading {
                     ui.add_space(30.0);
-                    ui.vertical_centered(|ui| ui.weak("Aucun message"));
+                    ui.vertical_centered(|ui| ui.weak(t!("Aucun message")));
                 }
                 for m in &list {
                     self.message_card(ui, m);
                 }
                 if self.next_since.is_some() && self.search.is_empty() {
                     ui.vertical_centered(|ui| {
-                        if ui.add_enabled(!self.loading, egui::Button::new("Charger plus")).clicked() {
+                        if ui.add_enabled(!self.loading, egui::Button::new(t!("Charger plus"))).clicked() {
                             self.reload(true);
                         }
                     });
@@ -536,9 +541,9 @@ impl Gui {
                     ui.add(egui::Image::from_texture(&t).fit_to_exact_size(egui::vec2(22.0, 22.0)).corner_radius(5));
                 }
                 ui.label(RichText::new(self.app_name(m.appid).to_string()).strong());
-                ui.label(RichText::new(format!("P{p}")).small().color(accent)).on_hover_text("Priorité");
+                ui.label(RichText::new(format!("P{p}")).small().color(accent)).on_hover_text(t!("Priorité"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("🗑").on_hover_text("Supprimer du serveur").clicked() {
+                    if ui.small_button("🗑").on_hover_text(t!("Supprimer du serveur")).clicked() {
                         let id = m.id;
                         self.job(move |c| c.delete_message(id).map(|_| Done::Deleted(id)).unwrap_or_else(Done::Error));
                     }
@@ -568,7 +573,7 @@ impl Gui {
                                 .corner_radius(6)
                                 .sense(egui::Sense::click()),
                         );
-                        if r.on_hover_text("Ouvrir l'image").clicked() {
+                        if r.on_hover_text(t!("Ouvrir l'image")).clicked() {
                             sys::open_url(&url);
                         }
                     }
@@ -576,7 +581,7 @@ impl Gui {
                         ui.spinner();
                     }
                     _ => {
-                        if ui.link("🖼 Image jointe (non chargée)").clicked() {
+                        if ui.link(t!("🖼 Image jointe (non chargée)")).clicked() {
                             sys::open_url(&url);
                         }
                     }
@@ -592,22 +597,22 @@ impl Gui {
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.set_max_width(640.0);
-                section(ui, "Serveur");
+                section(ui, t!("Serveur"));
                 egui::Grid::new("srv").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("URL");
+                    ui.label(t!("URL"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.url_edit).hint_text("https://gotify.exemple.fr").desired_width(320.0));
-                        if ui.small_button("📋 Coller").on_hover_text("Coller depuis le presse-papiers").clicked() {
+                        ui.add(egui::TextEdit::singleline(&mut self.url_edit).hint_text(t!("https://gotify.exemple.fr")).desired_width(320.0));
+                        if ui.small_button(t!("📋 Coller")).on_hover_text(t!("Coller depuis le presse-papiers")).clicked() {
                             if let Some(t) = sys::clipboard_text() {
                                 self.url_edit = t;
                             }
                         }
                     });
                     ui.end_row();
-                    ui.label("Token client");
+                    ui.label(t!("Token client"));
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.token_edit).password(!self.show_token).desired_width(320.0));
-                        if ui.small_button("📋 Coller").on_hover_text("Coller depuis le presse-papiers").clicked() {
+                        if ui.small_button(t!("📋 Coller")).on_hover_text(t!("Coller depuis le presse-papiers")).clicked() {
                             if let Some(t) = sys::clipboard_text() {
                                 self.token_edit = t;
                             }
@@ -618,17 +623,17 @@ impl Gui {
                     });
                     ui.end_row();
                 });
-                ui.weak("Dans l'interface web Gotify : Clients → Créer un client, puis copiez son token (pas un token d'application).");
+                ui.weak(t!("Dans l'interface web Gotify : Clients → Créer un client, puis copiez son token (pas un token d'application)."));
                 ui.horizontal(|ui| {
                     let changed = gotify::normalize_url(&self.url_edit) != self.cfg.server_url || self.token_edit.trim() != self.cfg.token;
-                    if ui.add_enabled(!self.testing, egui::Button::new(if changed { "Enregistrer et connecter" } else { "Tester la connexion" })).clicked() {
+                    if ui.add_enabled(!self.testing, egui::Button::new(if changed { t!("Enregistrer et connecter") } else { t!("Tester la connexion") })).clicked() {
                         self.cfg.server_url = gotify::normalize_url(&self.url_edit);
                         self.url_edit = self.cfg.server_url.clone();
                         self.cfg.token = self.token_edit.trim().to_string();
                         self.testing = true;
                         self.test = None;
                         self.job(|c| {
-                            Done::Test(c.version().and_then(|v| c.current_user().map(|u| format!("Connecté en tant que « {} » — Gotify {}", u.name, v.version))))
+                            Done::Test(c.version().and_then(|v| c.current_user().map(|u| tf!("Connecté en tant que « {} » — Gotify {}", u.name, v.version))))
                         });
                     }
                     if self.testing {
@@ -644,29 +649,29 @@ impl Gui {
                     }
                     None => {}
                 }
-                ui.checkbox(&mut self.cfg.accept_invalid_certs, "Accepter les certificats non valides (auto-signés)")
-                    .on_hover_text("À éviter : préférez installer votre autorité de certification dans Windows.");
+                ui.checkbox(&mut self.cfg.accept_invalid_certs, t!("Accepter les certificats non valides (auto-signés)"))
+                    .on_hover_text(t!("À éviter : préférez installer votre autorité de certification dans Windows."));
 
-                section(ui, "Notifications");
-                ui.checkbox(&mut self.cfg.notifications, "Afficher les notifications Windows");
+                section(ui, t!("Notifications"));
+                ui.checkbox(&mut self.cfg.notifications, t!("Afficher les notifications Windows"));
                 ui.add_enabled_ui(self.cfg.notifications, |ui| {
-                    ui.checkbox(&mut self.cfg.sound, "Jouer un son");
+                    ui.checkbox(&mut self.cfg.sound, t!("Jouer un son"));
                     egui::Grid::new("prio").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                        ui.label("Ignorer en dessous de la priorité");
+                        ui.label(t!("Ignorer en dessous de la priorité"));
                         ui.add(egui::Slider::new(&mut self.cfg.min_priority, 0..=10));
                         ui.end_row();
-                        ui.label("Bannière à partir de la priorité")
-                            .on_hover_text("En dessous : discret, directement dans le centre de notifications.");
+                        ui.label(t!("Bannière à partir de la priorité"))
+                            .on_hover_text(t!("En dessous : discret, directement dans le centre de notifications."));
                         ui.add(egui::Slider::new(&mut self.cfg.banner_min_priority, 0..=10));
                         ui.end_row();
-                        ui.label("Reste affichée à partir de la priorité")
-                            .on_hover_text("La notification reste à l'écran jusqu'à ce que vous la fermiez.");
-                        ui.add(egui::Slider::new(&mut self.cfg.sticky_min_priority, 0..=11).custom_formatter(|v, _| if v > 10.0 { "jamais".into() } else { format!("{v}") }));
+                        ui.label(t!("Reste affichée à partir de la priorité"))
+                            .on_hover_text(t!("La notification reste à l'écran jusqu'à ce que vous la fermiez."));
+                        ui.add(egui::Slider::new(&mut self.cfg.sticky_min_priority, 0..=11).custom_formatter(|v, _| if v > 10.0 { t!("jamais").to_string() } else { format!("{v}") }));
                         ui.end_row();
                     });
-                    ui.checkbox(&mut self.cfg.catch_up, "Afficher les messages manqués à la reconnexion");
+                    ui.checkbox(&mut self.cfg.catch_up, t!("Afficher les messages manqués à la reconnexion"));
                     if !self.apps.is_empty() {
-                        ui.collapsing("Notifications par application", |ui| {
+                        ui.collapsing(t!("Notifications par application"), |ui| {
                             for a in &self.apps {
                                 let mut on = !self.cfg.muted_apps.contains(&a.id);
                                 if ui.checkbox(&mut on, &a.name).changed() {
@@ -681,16 +686,16 @@ impl Gui {
                     }
                 });
                 ui.horizontal(|ui| {
-                    if ui.button("🔔 Envoyer une notification de test").clicked() {
+                    if ui.button(t!("🔔 Envoyer une notification de test")).clicked() {
                         send_test_toast(self.cfg.sound);
                     }
-                    if ui.button("Paramètres de notification Windows…").on_hover_text("Style des bannières, écran de verrouillage, Ne pas déranger…").clicked() {
+                    if ui.button(t!("Paramètres de notification Windows…")).on_hover_text(t!("Style des bannières, écran de verrouillage, Ne pas déranger…")).clicked() {
                         sys::open_url("ms-settings:notifications");
                     }
                 });
-                ui.weak("Gotify Lite n'apparaît dans les paramètres Windows qu'après sa première notification.");
+                ui.weak(t!("Gotify Lite n'apparaît dans les paramètres Windows qu'après sa première notification."));
 
-                section(ui, "Silence");
+                section(ui, t!("Silence"));
                 ui.horizontal_wrapped(|ui| {
                     let now = sys::now_unix();
                     for (label, mins) in [("30 min", 30u64), ("1 h", 60), ("4 h", 240), ("8 h", 480)] {
@@ -698,46 +703,60 @@ impl Gui {
                             self.cfg.mute_until = now + mins * 60;
                         }
                     }
-                    if ui.button("Indéfiniment").clicked() {
+                    if ui.button(t!("Indéfiniment")).clicked() {
                         self.cfg.mute_until = MUTE_FOREVER;
                     }
-                    if ui.add_enabled(self.cfg.manual_mute_active(now), egui::Button::new("Réactiver")).clicked() {
+                    if ui.add_enabled(self.cfg.manual_mute_active(now), egui::Button::new(t!("Réactiver"))).clicked() {
                         self.cfg.mute_until = 0;
                     }
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.checkbox(&mut self.cfg.quiet_enabled, "Heures calmes chaque jour de");
+                    ui.checkbox(&mut self.cfg.quiet_enabled, t!("Heures calmes chaque jour de"));
                     ui.add_enabled_ui(self.cfg.quiet_enabled, |ui| {
                         time_edit(ui, &mut self.cfg.quiet_start);
-                        ui.label("à");
+                        ui.label(t!("à"));
                         time_edit(ui, &mut self.cfg.quiet_end);
                     });
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Pendant un silence, laisser passer à partir de la priorité");
-                    ui.add(egui::Slider::new(&mut self.cfg.silence_bypass_priority, 0..=11).custom_formatter(|v, _| if v > 10.0 { "jamais".into() } else { format!("{v}") }));
+                    ui.label(t!("Pendant un silence, laisser passer à partir de la priorité"));
+                    ui.add(egui::Slider::new(&mut self.cfg.silence_bypass_priority, 0..=11).custom_formatter(|v, _| if v > 10.0 { t!("jamais").to_string() } else { format!("{v}") }));
                 });
-                ui.weak("En silence, les messages arrivent quand même dans le centre de notifications, sans son ni bannière.");
+                ui.weak(t!("En silence, les messages arrivent quand même dans le centre de notifications, sans son ni bannière."));
 
-                section(ui, "Général");
-                if ui.checkbox(&mut self.autostart, "Lancer au démarrage de Windows").changed() {
+                section(ui, t!("Général"));
+                if ui.checkbox(&mut self.autostart, t!("Lancer au démarrage de Windows")).changed() {
                     sys::set_autostart(self.autostart);
                     self.autostart = sys::autostart_enabled();
                 }
-                ui.checkbox(&mut self.cfg.show_images, "Afficher les images (icônes des applications, images jointes)");
+                ui.checkbox(&mut self.cfg.show_images, t!("Afficher les images (icônes des applications, images jointes)"));
                 ui.horizontal(|ui| {
-                    ui.label("Thème");
-                    ui.selectable_value(&mut self.cfg.theme, "system".to_string(), "Système");
-                    ui.selectable_value(&mut self.cfg.theme, "light".to_string(), "☀ Clair");
-                    ui.selectable_value(&mut self.cfg.theme, "dark".to_string(), "🌙 Sombre");
+                    ui.label(t!("Thème"));
+                    ui.selectable_value(&mut self.cfg.theme, "system".to_string(), t!("Système"));
+                    ui.selectable_value(&mut self.cfg.theme, "light".to_string(), t!("☀ Clair"));
+                    ui.selectable_value(&mut self.cfg.theme, "dark".to_string(), t!("🌙 Sombre"));
                 });
-                if self.daemon_running && ui.button("Arrêter le service de fond").clicked() {
+                ui.horizontal(|ui| {
+                    ui.label(t!("Langue"));
+                    let current = if self.cfg.language == "auto" {
+                        t!("Automatique (Windows)").to_string()
+                    } else {
+                        crate::i18n::LANGUAGES.iter().find(|(c, _)| *c == self.cfg.language).map(|(_, n)| n.to_string()).unwrap_or_default()
+                    };
+                    egui::ComboBox::from_id_salt("lang").selected_text(current).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.cfg.language, "auto".to_string(), t!("Automatique (Windows)"));
+                        for (code, name) in crate::i18n::LANGUAGES {
+                            ui.selectable_value(&mut self.cfg.language, code.to_string(), name);
+                        }
+                    });
+                });
+                if self.daemon_running && ui.button(t!("Arrêter le service de fond")).clicked() {
                     sys::stop_daemon();
                 }
                 self.data_section(ui);
                 ui.add_space(8.0);
-                ui.weak(format!("Gotify Lite {} · réglages enregistrés automatiquement", env!("CARGO_PKG_VERSION")));
+                ui.weak(tf!("Gotify Lite {} · réglages enregistrés automatiquement", env!("CARGO_PKG_VERSION")));
             });
         });
     }
@@ -769,21 +788,21 @@ fn install_system_fonts(ctx: &egui::Context) {
 
 impl Gui {
     fn data_section(&mut self, ui: &mut egui::Ui) {
-        section(ui, "Dossier des données");
+        section(ui, t!("Dossier des données"));
         let custom = sys::custom_data_dir();
         let current = sys::local_dir();
         ui.horizontal_wrapped(|ui| {
-            ui.label("Emplacement :");
+            ui.label(t!("Emplacement :"));
             ui.monospace(current.display().to_string());
             if custom.is_none() {
-                ui.weak("(par défaut)");
+                ui.weak(t!("(par défaut)"));
             }
         });
         ui.horizontal(|ui| {
-            if ui.button("📂 Ouvrir").clicked() {
+            if ui.button(t!("📂 Ouvrir")).clicked() {
                 sys::open_url(&current.display().to_string());
             }
-            if ui.add_enabled(!self.picking, egui::Button::new("Changer…")).clicked() {
+            if ui.add_enabled(!self.picking, egui::Button::new(t!("Changer…"))).clicked() {
                 self.picking = true;
                 let (tx, ctx, start) = (self.tx.clone(), self.ctx.clone(), current.clone());
                 std::thread::spawn(move || {
@@ -791,22 +810,22 @@ impl Gui {
                     ctx.request_repaint();
                 });
             }
-            if custom.is_some() && ui.button("Revenir à l'emplacement par défaut").clicked() {
-                self.data_msg = Some(sys::migrate_data(None).map(|p| format!("Données déplacées vers {}", p.display())));
+            if custom.is_some() && ui.button(t!("Revenir à l'emplacement par défaut")).clicked() {
+                self.data_msg = Some(sys::migrate_data(None).map(|p| tf!("Données déplacées vers {}", p.display())));
             }
         });
         if let Some(target) = self.pending_dir.clone() {
             // Un sous-dossier dédié évite de mélanger nos fichiers avec d'autres.
             let target = if target.file_name().is_some_and(|n| n.eq_ignore_ascii_case("GotifyLite")) { target } else { target.join("GotifyLite") };
             egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(format!("Déplacer les réglages, l'historique local et les icônes vers :\n{}", target.display()));
+                ui.label(tf!("Déplacer les réglages, l'historique local et les icônes vers :\n{}", target.display()));
                 ui.horizontal(|ui| {
-                    if ui.button("Déplacer les données").clicked() {
-                        self.data_msg = Some(sys::migrate_data(Some(target.clone())).map(|p| format!("Données déplacées vers {}", p.display())));
+                    if ui.button(t!("Déplacer les données")).clicked() {
+                        self.data_msg = Some(sys::migrate_data(Some(target.clone())).map(|p| tf!("Données déplacées vers {}", p.display())));
                         self.pending_dir = None;
                         self.cfg_mtime = Config::mtime();
                     }
-                    if ui.button("Annuler").clicked() {
+                    if ui.button(t!("Annuler")).clicked() {
                         self.pending_dir = None;
                     }
                 });
@@ -821,7 +840,7 @@ impl Gui {
             }
             None => {}
         }
-        ui.weak("Le token reste chiffré pour votre session Windows : il n'est utilisable que par votre compte.");
+        ui.weak(t!("Le token reste chiffré pour votre session Windows : il n'est utilisable que par votre compte."));
     }
 }
 
@@ -892,8 +911,8 @@ impl eframe::App for Gui {
                     .inner_margin(egui::Margin::symmetric(10, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label(format!("⚠ {} : aucune bannière ne peut s'afficher.", self.state.toasts_blocked));
-                            if ui.button("Ouvrir les paramètres Windows").clicked() {
+                            ui.label(tf!("⚠ {} : aucune bannière ne peut s'afficher.", crate::i18n::t(&self.state.toasts_blocked)));
+                            if ui.button(t!("Ouvrir les paramètres Windows")).clicked() {
                                 sys::open_url("ms-settings:notifications");
                             }
                         });
@@ -912,8 +931,8 @@ fn send_test_toast(sound: bool) {
     let icon = sys::local_dir().join("icon.png");
     sys::register_app(&icon);
     crate::notify::Notifier::new().show(&crate::notify::Toast {
-        title: "Notification de test",
-        body: "Gotify Lite fonctionne : les messages de votre serveur s'afficheront ainsi.",
+        title: t!("Notification de test"),
+        body: t!("Gotify Lite fonctionne : les messages de votre serveur s'afficheront ainsi."),
         app_name: sys::APP_NAME,
         icon: icon.exists().then_some(icon.as_path()),
         launch: "gotify-lite:open",

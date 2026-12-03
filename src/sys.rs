@@ -71,19 +71,19 @@ pub fn migrate_data(target: Option<PathBuf>) -> Result<PathBuf, String> {
     };
     let same = |a: &Path, b: &Path| a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(x, y)| x == y) || a == b;
     if same(&old_r, &new_r) && same(&old_l, &new_l) {
-        return Err("C'est déjà le dossier utilisé.".into());
+        return Err(t!("C'est déjà le dossier utilisé.").into());
     }
     for d in [&new_r, &new_l] {
-        std::fs::create_dir_all(d).map_err(|e| format!("Impossible de créer {} : {e}", d.display()))?;
+        std::fs::create_dir_all(d).map_err(|e| tf!("Impossible de créer {} : {}", d.display(), e))?;
         let probe = d.join(".gotify-lite-test");
-        std::fs::write(&probe, b"ok").map_err(|e| format!("Dossier non accessible en écriture : {e}"))?;
+        std::fs::write(&probe, b"ok").map_err(|e| tf!("Dossier non accessible en écriture : {}", e))?;
         let _ = std::fs::remove_file(probe);
     }
     let copy = |from: &Path, to: &Path, names: &[&str]| -> Result<(), String> {
         for n in names {
             let src = from.join(n);
             if src.exists() && !same(&src, &to.join(n)) {
-                std::fs::copy(&src, to.join(n)).map_err(|e| format!("Copie de {n} : {e}"))?;
+                std::fs::copy(&src, to.join(n)).map_err(|e| tf!("Copie de {} : {}", n, e))?;
             }
         }
         Ok(())
@@ -91,14 +91,14 @@ pub fn migrate_data(target: Option<PathBuf>) -> Result<PathBuf, String> {
     copy(&old_r, &new_r, ROAMING_FILES)?;
     copy(&old_l, &new_l, LOCAL_FILES)?;
     if old_l.join("icons").is_dir() && !same(&old_l.join("icons"), &new_l.join("icons")) {
-        copy_dir(&old_l.join("icons"), &new_l.join("icons")).map_err(|e| format!("Copie des icônes : {e}"))?;
+        copy_dir(&old_l.join("icons"), &new_l.join("icons")).map_err(|e| tf!("Copie des icônes : {}", e))?;
     }
 
     // Bascule.
     match &target {
         Some(t) => {
             if !reg_set_str(APP_KEY, Some(DATA_VALUE), &t.display().to_string()) {
-                return Err("Impossible d'enregistrer le nouveau dossier dans le registre.".into());
+                return Err(t!("Impossible d'enregistrer le nouveau dossier dans le registre.").into());
             }
         }
         None => reg_delete_value(APP_KEY, DATA_VALUE),
@@ -132,7 +132,7 @@ pub fn pick_folder(start: &Path) -> Option<PathBuf> {
         let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
         let opts = dlg.GetOptions().ok()?;
         dlg.SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
-        let _ = dlg.SetTitle(w!("Choisir le dossier des données de Gotify Lite"));
+        let _ = dlg.SetTitle(&HSTRING::from(t!("Choisir le dossier des données de Gotify Lite")));
         if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_os_str()), None) {
             let _ = dlg.SetFolder(&item);
         }
@@ -383,11 +383,11 @@ pub fn relative_time(date: &str) -> String {
     let Some(t) = parse_rfc3339(date) else { return String::new() };
     let diff = now_unix() as i64 - t;
     match diff {
-        i64::MIN..=44 => "à l'instant".into(),
-        45..=3599 => format!("il y a {} min", (diff + 30) / 60),
-        3600..=86399 => format!("il y a {} h", diff / 3600),
-        86400..=172799 => "hier".into(),
-        _ if diff < 30 * 86400 => format!("il y a {} j", diff / 86400),
+        i64::MIN..=44 => t!("à l'instant").into(),
+        45..=3599 => tf!("il y a {} min", (diff + 30) / 60),
+        3600..=86399 => tf!("il y a {} h", diff / 3600),
+        86400..=172799 => t!("hier").into(),
+        _ if diff < 30 * 86400 => tf!("il y a {} j", diff / 86400),
         _ => date.get(..10).map(|d| format!("{}/{}/{}", &d[8..10], &d[5..7], &d[..4])).unwrap_or_default(),
     }
 }
