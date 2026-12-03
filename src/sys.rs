@@ -341,3 +341,41 @@ pub fn stop_daemon() {
         }
     }
 }
+
+/// Texte du presse-papiers Windows (CF_UNICODETEXT), nettoyé des espaces et retours à la ligne.
+pub fn clipboard_text() -> Option<String> {
+    use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    const CF_UNICODETEXT: u32 = 13;
+    unsafe {
+        OpenClipboard(None).ok()?;
+        let res = (|| {
+            let h: HANDLE = GetClipboardData(CF_UNICODETEXT).ok()?;
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            if p.is_null() {
+                return None;
+            }
+            let mut len = 0;
+            while *p.add(len) != 0 {
+                len += 1;
+            }
+            let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, len));
+            let _ = GlobalUnlock(g);
+            Some(s)
+        })();
+        let _ = CloseClipboard();
+        res.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    }
+}
+
+#[cfg(test)]
+mod clip_tests {
+    /// Lancé à la main : `Set-Clipboard X; cargo test clipboard -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn clipboard() {
+        println!("CLIP=[{}]", super::clipboard_text().unwrap_or_default());
+    }
+}

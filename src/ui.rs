@@ -431,11 +431,23 @@ impl Gui {
                 section(ui, "Serveur");
                 egui::Grid::new("srv").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("URL");
-                    ui.add(egui::TextEdit::singleline(&mut self.url_edit).hint_text("https://gotify.exemple.fr").desired_width(360.0));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.url_edit).hint_text("https://gotify.exemple.fr").desired_width(320.0));
+                        if ui.small_button("📋 Coller").on_hover_text("Coller depuis le presse-papiers").clicked() {
+                            if let Some(t) = sys::clipboard_text() {
+                                self.url_edit = t;
+                            }
+                        }
+                    });
                     ui.end_row();
                     ui.label("Token client");
                     ui.horizontal(|ui| {
                         ui.add(egui::TextEdit::singleline(&mut self.token_edit).password(!self.show_token).desired_width(320.0));
+                        if ui.small_button("📋 Coller").on_hover_text("Coller depuis le presse-papiers").clicked() {
+                            if let Some(t) = sys::clipboard_text() {
+                                self.token_edit = t;
+                            }
+                        }
                         if ui.small_button(if self.show_token { "🙈" } else { "👁" }).clicked() {
                             self.show_token = !self.show_token;
                         }
